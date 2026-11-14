@@ -134,3 +134,22 @@ def test_managed_outside_is_read_only(client, monkeypatch):
     assert i['managed_outside'] and i['origin'] == 'environment' and not i['previous_available']
     assert client.post('/api/v1/certificate/regenerate', json={}).status_code == 400
     assert client.post('/api/v1/certificate/revert').status_code == 400
+
+
+def test_pve_status_poll_is_the_storage_records_heartbeat(client):
+    """No agent says hello for a Proxmox storage's proxy record: the nodes' status poll keeps it online,
+    and it never counts as a proxy that takes agent work."""
+    import time
+    from hvbackup.core import ops, secrets
+    with db.conn() as c:
+        c.execute("INSERT INTO connections(type,name,host,username,secret_enc,created) VALUES('proxmox','beat-pve','h','u',?,?)", (secrets.encrypt('x'), time.time()))
+        cid = c.execute("SELECT id FROM connections WHERE name='beat-pve'").fetchone()[0]
+    pid, token = auth.create_proxy('pve-beat-pve', cid)
+    row = lambda: next(p for p in client.get('/api/v1/proxies').json() if p['id'] == pid)  # noqa: E731
+    assert not row()['online']
+    assert client.get('/api/v1/pve/status', headers={'Authorization': f'Bearer {token}'}).status_code == 200
+    first = row()
+    assert first['online'] and first['address']
+    client.get('/api/v1/pve/status', headers={'Authorization': f'Bearer {token}'})
+    assert row()['last_seen'] == first['last_seen']        # not a write on every poll
+    assert pid not in [p['id'] for p in ops.online_proxies()] and ops.pick_proxy(cid) is None

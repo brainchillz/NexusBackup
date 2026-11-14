@@ -145,7 +145,10 @@ def online_proxies(conn_id=None):
     standalone connection too, or two vCenters sharing a cluster's storage). Linked rows carry
     via_link=True and link_moref: the proxy VM's moref on *this* connection."""
     with db.conn() as c:
-        rows = [db.row_to_dict(r) for r in c.execute('SELECT * FROM proxies WHERE enabled=1 AND last_seen>=?', (time.time() - PROXY_FRESH,))]
+        # a Proxmox storage's record is a token the nodes call in with, not an agent that takes work
+        rows = [db.row_to_dict(r) for r in c.execute(
+            "SELECT p.* FROM proxies p LEFT JOIN connections c ON c.id=p.connection_id"
+            " WHERE p.enabled=1 AND p.last_seen>=? AND COALESCE(c.type,'')<>'proxmox'", (time.time() - PROXY_FRESH,))]
         links = {}
         if conn_id is not None:
             links = {r['proxy_id']: r['vm_moref'] for r in c.execute('SELECT proxy_id, vm_moref FROM proxy_links WHERE connection_id=?', (conn_id,))}

@@ -96,8 +96,14 @@ def _prev_manifest(vm_id):
 
 # ── status ───────────────────────────────────────────────────────────
 @r.get('/status')
-def status(proxy=Depends(current_proxy)):
+def status(request: Request, proxy=Depends(current_proxy)):
     _pve_conn(proxy)
+    # the nodes' pvestatd polls this every few seconds: it is the heartbeat of the storage's proxy record
+    # (no agent says hello for it), written at most every quarter of the freshness window
+    now = time.time()
+    if not proxy.get('last_seen') or now - proxy['last_seen'] > ops.PROXY_FRESH / 4:
+        with db.conn() as c:
+            c.execute('UPDATE proxies SET last_seen=?, address=? WHERE id=?', (now, request.client.host if request.client else None, proxy['id']))
     rep = repo()
     st = rep.stats()
     return {'total': st.get('total_bytes', 0), 'avail': st.get('free_bytes', 0), 'used': st.get('stored_bytes', 0), 'repo_id': rep.id}

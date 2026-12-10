@@ -57,7 +57,7 @@ without it the installer prints a generated password once.
 ```bash
 git clone https://github.com/brainchillz/NexusBackup.git
 cd NexusBackup
-git checkout v0.3.0                       # or main for the newest code
+git checkout v0.4.0                       # or main for the newest code
 sudo HVB_ADMIN_PASSWORD='<chosen password>' ./packaging/get.sh \
      --repo /srv/hvbackup --url https://backup.example.net:8460 --admin admin
 ```
@@ -90,7 +90,7 @@ Run as root on a host where `docker compose version` works.
 ```bash
 git clone https://github.com/brainchillz/NexusBackup.git
 cd NexusBackup
-git checkout v0.3.0
+git checkout v0.4.0
 sudo HVB_ADMIN_PASSWORD='<chosen password>' ./packaging/get.sh --docker \
      --repo /srv/hvbackup --url https://backup.example.net:8460 --admin admin
 ```

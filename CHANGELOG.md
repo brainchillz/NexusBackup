@@ -3,7 +3,7 @@
 Releases of NexusBackup (command and package `hvbackup`). Dates are the day
 the release was tagged.
 
-## Unreleased
+## 0.4.0 (2026-12-10)
 
 **Stale backups of VMs that have a snapshot of their own (data loss).** The
 VMware backup took its disk list from the hvbackup snapshot's config and then
@@ -95,7 +95,8 @@ verifications, failed replications, failed tasks. The JSON document carries `tex
 Mattermost, Discord and Teams incoming webhooks and structured fields for
 everything else; an optional secret signs each request
 (`X-Hvbackup-Signature`). Delivery retries and never blocks the task. **Send
-a test** reports the answer.
+a test** reports the answer. Google Chat incoming webhooks refuse fields they
+do not know and get the text alone.
 
 **Schedule picker.** Job, replication and verification schedules are chosen
 as "every few hours", "every day at", "every week on … at", "every month on

@@ -92,3 +92,11 @@ def test_test_endpoint_reports_answer(hook):
     with pytest.raises(ValueError):
         notify.test('http://127.0.0.1:9/nothing')
     settings.update({'webhook_url': None, 'webhook_secret': None, 'notify_backup_failed': None, 'notify_task_failed': None})
+
+
+def test_google_chat_gets_text_only_others_get_everything():
+    from hvbackup.core import notify
+    body = notify.payload('backup_failed', 'Backup of vm1 failed', 'boom', vm='vm1')
+    assert notify.wire_body('https://chat.googleapis.com/v1/spaces/X/messages?key=k&token=t', body) == {'text': 'Backup of vm1 failed: boom'}
+    assert notify.wire_body('https://hooks.slack.com/services/x', body) is body
+    assert notify.wire_body('https://example.net/chat.googleapis.com', body) is body

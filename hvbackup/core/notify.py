@@ -2,7 +2,7 @@
 the events ticked there: a failed backup, a damaged restore point, a failed replication
 sync, a failed task. A URL plus a tick is all it takes; there is no separate switch. The body carries `text` and `content`, so a Slack,
 Mattermost, Discord or Teams incoming webhook shows it without a template; everything
-else gets the structured fields. With a secret set, X-Hvbackup-Signature carries
+else gets the structured fields. Google Chat refuses unknown fields and gets the text alone. With a secret set, X-Hvbackup-Signature carries
 sha256=HMAC(secret, body). Delivery runs in a thread with retries and never blocks the
 task that raised the event; failures go to the server log only."""
 import hashlib
@@ -12,6 +12,7 @@ import logging
 import socket
 import threading
 import time
+import urllib.parse
 
 import requests
 
@@ -29,8 +30,17 @@ _last = {}  # (event, key) -> time, to send one notice per failure, not one per 
 DEDUP_SECONDS = 300
 
 
+def wire_body(url, body):
+    """What goes on the wire for this URL. Google Chat incoming webhooks answer 400 to any
+    field they do not know, so they get the message text alone; everything else gets the
+    whole document."""
+    if (urllib.parse.urlsplit(url).hostname or '').lower() == 'chat.googleapis.com':
+        return {'text': body.get('text') or body.get('title') or ''}
+    return body
+
+
 def _post(url, body, secret):
-    data = json.dumps(body, default=str).encode()
+    data = json.dumps(wire_body(url, body), default=str).encode()
     headers = {'Content-Type': 'application/json', 'User-Agent': f'hvbackup/{APP_VERSION}'}
     if secret:
         headers['X-Hvbackup-Signature'] = 'sha256=' + hmac.new(secret.encode(), data, hashlib.sha256).hexdigest()

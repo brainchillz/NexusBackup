@@ -336,6 +336,23 @@ def _prev_state(vm_id):
     return rp, cbt
 
 
+def snapshot_disk_file(disk):
+    """The file to read for a disk taken from a SNAPSHOT's config (snap.config.hardware.device).
+
+    That device's backing is already the disk as it stood when the snapshot was taken:
+    the base file when the VM had no snapshot before ours, the newest delta when it had.
+    Its parent is one link OLDER in the chain. Reading the parent (which is right for a
+    disk taken from the live vm.config, where the backing is the new delta the VM writes
+    to) backs up the VM as it was when its previous snapshot was taken: every run reports
+    success and re-reads the same frozen file. Never follow .parent here."""
+    return disk.backing.fileName
+
+
+# An incremental that read at least this many changed chunks from a running VM and found
+# every one of them already in the repository did not read the VM's current disk.
+SUSPECT_MIN_CHUNKS = 64
+
+
 def backup_vm(task, api: VMware, vm_row, run_id, proxy_row, quiesce=True):
     """Returns (restore_point_id, stats)."""
     rep = repo()
@@ -363,6 +380,7 @@ def backup_vm(task, api: VMware, vm_row, run_id, proxy_row, quiesce=True):
                      'snapshot', task.cancelled)
     task.log(f'snapshot ready in {time.time() - t0:.1f}s')
     stats = {'bytes_read': 0, 'bytes_stored': 0, 'chunks_new': 0, 'kind': 'incremental', 'transport': None}
+    stored_before = getattr(task, 'stored', 0)
     disks_out = []
     powered_off = vm.runtime.powerState != 'poweredOn'
     try:
@@ -378,6 +396,12 @@ def backup_vm(task, api: VMware, vm_row, run_id, proxy_row, quiesce=True):
             prev = prev_cbt.get(key)
             if prev and prev_rp and prev['restore_point_id'] == prev_rp['id'] and key in prev_idx and prev_idx[key]['capacity'] == d.capacityInBytes:
                 since = prev['change_id']
+            if since != '*' and 'source' not in prev_idx[key]:
+                # Points written before the source file was recorded may have been read from the
+                # parent of the snapshot disk (stale contents). Changed blocks laid over such a
+                # point would mix old and new data, so the chain starts again from a full.
+                task.log(f'disk {key}: the previous restore point predates the snapshot-chain fix and cannot be trusted as a base; taking a full')
+                since = '*'
             try:
                 areas = api.changed_areas(vm, snap, d, since)
             except Exception as e:  # noqa: BLE001
@@ -391,7 +415,9 @@ def backup_vm(task, api: VMware, vm_row, run_id, proxy_row, quiesce=True):
             total_chunks += n
             if since == '*':
                 stats['kind'] = 'full'
-            descriptor = d.backing.parent.fileName if d.backing.parent else d.backing.fileName
+            descriptor = snapshot_disk_file(d)
+            if d.backing.parent is not None:
+                task.log(f'disk {key}: the VM has snapshots of its own; reading the current state from {descriptor}')
             task.log(f'disk {key}: {d.capacityInBytes / 2**30:.1f} GiB, {"full" if since == "*" else "incremental"}, {n} chunks ({n * cs / 2**20:.0f} MiB) to read')
             plans.append((d, key, since, new_change, ranges, descriptor))
 
@@ -423,8 +449,8 @@ def backup_vm(task, api: VMware, vm_row, run_id, proxy_row, quiesce=True):
                     hashes[idx] = h
             done_chunks += n
             stats['bytes_read'] += n * cs
-            stats['bytes_stored'] = getattr(task, 'stored', 0)
-            disks_out.append({'key': key, 'capacity': d.capacityInBytes, 'hashes': hashes, 'change_id': new_change,
+            stats['bytes_stored'] = getattr(task, 'stored', 0) - stored_before
+            disks_out.append({'key': key, 'capacity': d.capacityInBytes, 'hashes': hashes, 'change_id': new_change, 'source': descriptor,
                               'label': d.deviceInfo.label if d.deviceInfo else ''})
     finally:
         t1 = time.time()
@@ -450,7 +476,7 @@ def backup_vm(task, api: VMware, vm_row, run_id, proxy_row, quiesce=True):
                 'vm': spec, 'kind': stats['kind'], 'disks': []}
     for d in disks_out:
         rel = rep.write_index(vm_uuid, rp_id, d['key'], d['hashes'])
-        manifest['disks'].append({'key': d['key'], 'capacity': d['capacity'], 'index': rel, 'label': d['label'],
+        manifest['disks'].append({'key': d['key'], 'capacity': d['capacity'], 'index': rel, 'label': d['label'], 'source': d['source'],
                                   'allocated': sum(1 for h in d['hashes'] if h != ZERO_HASH) * cs})
     mrel = rep.write_manifest(vm_uuid, rp_id, manifest)
     with db.conn() as c:
@@ -459,9 +485,18 @@ def backup_vm(task, api: VMware, vm_row, run_id, proxy_row, quiesce=True):
             c.execute('INSERT OR REPLACE INTO cbt_state(vm_id,disk_key,change_id,restore_point_id) VALUES(?,?,?,?)',
                       (vm_row['id'], d['key'], d['change_id'], rp_id))
     task.log(f'restore point {rp_id} written: {stats["kind"]}, {stats["bytes_read"] / 2**20:.0f} MiB read, {allocated / 2**30:.1f} GiB allocated')
+    if is_suspect(stats, powered_off, cs):
+        stats['suspect'] = (f'{stats["bytes_read"] / 2**20:.0f} MiB of changed blocks were read from a running VM and none of it was new data; '
+                            'the restore point may not hold the current disk. Restore it somewhere and check before relying on it')
+        task.log(f'WARNING: {stats["suspect"]}')
     vct.done()
     vsp.post_event(api, vm, vsp.EVENT_DONE, f'hvbackup backup of {vm.name} completed ({stats["kind"]})', stats['kind'])
     return rp_id, stats
+
+
+def is_suspect(stats, powered_off, chunk_size):
+    return (not powered_off and stats['kind'] == 'incremental' and stats['bytes_stored'] == 0
+            and stats['bytes_read'] >= SUSPECT_MIN_CHUNKS * chunk_size)
 
 
 def _walk_snaps(tree):

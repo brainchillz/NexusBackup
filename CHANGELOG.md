@@ -5,6 +5,23 @@ the release was tagged.
 
 ## Unreleased
 
+**Stale backups of VMs that have a snapshot of their own (data loss).** The
+VMware backup took its disk list from the hvbackup snapshot's config and then
+read each disk's *parent* file. For a VM with no other snapshot there is no
+parent and the right file was read. For a VM that already had a snapshot, the
+parent is the disk as it stood when that older snapshot was taken, so every
+run re-read the same frozen file, stored nothing new and reported done; the
+restore points held the VM as of its old snapshot. The backup now reads the
+snapshot's own disk (`snapshot_disk_file`), records it per disk in the
+manifest (`source`) and logs when a VM has snapshots of its own. The first
+backup of every VMware VM after this release is a full, because an older
+point cannot be trusted as a base for changed blocks. An incremental of a
+running VM that reads 64 or more changed chunks and stores nothing new is
+marked suspect: a WARNING in the task log and a notification on the
+failed-backups switch. Restore points of such VMs written before this release
+are not usable and should be deleted. A run's stored bytes are now its own,
+not the job's running total.
+
 **Unprotect.** A VM is protected when a job or a replication names it, not
 when it happens to have restore points: the inventory's "Protected by"
 column links to them, "not in a job, N points kept" marks a VM whose

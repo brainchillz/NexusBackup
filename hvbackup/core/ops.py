@@ -366,6 +366,10 @@ def _backup_one(task, api, cr, vm_row, job):
         if job.get('retention'):
             apply_retention(task, vm_row['id'], job['retention'])
         on_new_restore_point(task, vm_row['id'], rp_id)
+        if stats.get('suspect'):
+            from . import notify
+            notify.send('backup_failed', f'Backup of {vm_row["name"]} is suspect', stats['suspect'][:500], key=vm_row['name'],
+                        vm=vm_row['name'], connection=cr['name'], run_id=run_id, task_id=task.id)
         return {'vm': vm_row['name'], 'status': 'done', 'restore_point': rp_id, **stats}
     except tasks.Cancelled:
         with db.conn() as c:
